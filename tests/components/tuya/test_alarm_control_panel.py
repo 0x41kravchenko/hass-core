@@ -47,6 +47,68 @@ async def test_platform_setup_and_discovery(
     ["mal_gyitctrjj1kefxp2"],
 )
 @pytest.mark.parametrize(
+    ("status_updates", "expected_state"),
+    [
+        (
+            {"master_mode": "disarmed", "master_state": "normal", "alarm_msg": None},
+            AlarmControlPanelState.DISARMED,
+        ),
+        (
+            {"master_mode": "arm", "master_state": "normal", "alarm_msg": None},
+            AlarmControlPanelState.ARMED_AWAY,
+        ),
+        (
+            {"master_mode": "home", "master_state": "normal", "alarm_msg": None},
+            AlarmControlPanelState.ARMED_HOME,
+        ),
+        (
+            {"master_mode": "sos", "master_state": "normal", "alarm_msg": None},
+            AlarmControlPanelState.TRIGGERED,
+        ),
+        (
+            {
+                "master_mode": "home",
+                "master_state": "alarm",
+                # "Test Sensor" in UTF-16BE
+                "alarm_msg": "AFQAZQBzAHQAIABTAGUAbgBzAG8Acg==",
+            },
+            AlarmControlPanelState.TRIGGERED,
+        ),
+        (
+            {
+                "master_mode": "home",
+                "master_state": "alarm",
+                # "Sensor Low Battery Test Sensor" in UTF-16BE
+                "alarm_msg": "AFMAZQBuAHMAbwByACAATABvAHcAIABCAGEAdAB0AGUAcgB5ACAAVABlAHMAdAAgAFMAZQBuAHMAbwBy",
+            },
+            AlarmControlPanelState.ARMED_HOME,
+        ),
+    ],
+)
+async def test_state(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    status_updates: dict[str, Any],
+    expected_state: str,
+) -> None:
+    """Test service."""
+    entity_id = "alarm_control_panel.multifunction_alarm"
+    mock_device.status.update(status_updates)
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    state = hass.states.get(entity_id)
+    assert state is not None, f"{entity_id} does not exist"
+    assert state.state == expected_state
+
+
+@patch("homeassistant.components.tuya.PLATFORMS", [Platform.ALARM_CONTROL_PANEL])
+@pytest.mark.parametrize(
+    "mock_device_code",
+    ["mal_gyitctrjj1kefxp2"],
+)
+@pytest.mark.parametrize(
     ("service", "command"),
     [
         (SERVICE_ALARM_ARM_AWAY, {"code": "master_mode", "value": "arm"}),
@@ -78,56 +140,3 @@ async def test_service(
         blocking=True,
     )
     mock_manager.send_commands.assert_called_once_with(mock_device.id, [command])
-
-
-@pytest.mark.parametrize(
-    "mock_device_code",
-    ["mal_gyitctrjj1kefxp2"],
-)
-async def test_alarm_state_triggered(
-    hass: HomeAssistant,
-    mock_manager: Manager,
-    mock_config_entry: MockConfigEntry,
-    mock_device: CustomerDevice,
-) -> None:
-    """Test alarm state returns TRIGGERED for non-battery alarms."""
-    entity_id = "alarm_control_panel.multifunction_alarm"
-
-    # Set up alarm state without battery warning
-    mock_device.status["master_state"] = "alarm"
-    mock_device.status["alarm_msg"] = (
-        "AFQAZQBzAHQAIABTAGUAbgBzAG8Acg=="  # "Test Sensor" in UTF-16BE
-    )
-
-    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
-
-    state = hass.states.get(entity_id)
-    assert state is not None, f"{entity_id} does not exist"
-    assert state.state == AlarmControlPanelState.TRIGGERED
-
-
-@pytest.mark.parametrize(
-    "mock_device_code",
-    ["mal_gyitctrjj1kefxp2"],
-)
-async def test_alarm_state_battery_warning(
-    hass: HomeAssistant,
-    mock_manager: Manager,
-    mock_config_entry: MockConfigEntry,
-    mock_device: CustomerDevice,
-) -> None:
-    """Test alarm state ignores battery warnings."""
-    entity_id = "alarm_control_panel.multifunction_alarm"
-
-    # Set up alarm state with battery warning
-    mock_device.status["master_state"] = "alarm"
-    mock_device.status["alarm_msg"] = (
-        "AFMAZQBuAHMAbwByACAATABvAHcAIABCAGEAdAB0AGUAcgB5ACAAVABlAHMAdAAgAFMAZQBuAHMAbwBy"  # "Sensor Low Battery Test Sensor" in UTF-16BE
-    )
-
-    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
-
-    state = hass.states.get(entity_id)
-    assert state is not None, f"{entity_id} does not exist"
-    # Should not be triggered for battery warnings
-    assert state.state != AlarmControlPanelState.TRIGGERED
